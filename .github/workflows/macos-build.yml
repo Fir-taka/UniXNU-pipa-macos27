@@ -175,10 +175,47 @@ jobs:
           fi
           brew install --force-bottle lzfse 2>/dev/null || true
 
-          # Download prebuilt LLVM 19.1.5 x64 (for llvm-objcopy; avoids 5-hour Homebrew source build)
+          # Download prebuilt LLVM 19.1.5 x64 + Mach-O --globalize-symbol wrapper
           LLVM_DIR="$RUNNER_TEMP/llvm-19"
           mkdir -p "$LLVM_DIR"
           curl -fsSL "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.5/LLVM-19.1.5-macOS-X64.tar.xz" | tar -xJ --strip-components=1 -C "$LLVM_DIR"
+          mv "$LLVM_DIR/bin/llvm-objcopy" "$LLVM_DIR/bin/llvm-objcopy.real"
+          cat <<'PYEOF' > "$LLVM_DIR/bin/llvm-objcopy"
+          #!/usr/bin/env python3
+          import os, struct, subprocess, sys
+          real = os.path.join(os.path.dirname(os.path.abspath(__file__)), "llvm-objcopy.real")
+          args, globs, pos = [], [], []
+          for a in sys.argv[1:]:
+              if a.startswith("--globalize-symbol="):
+                  globs.append(a.split("=", 1)[1])
+              else:
+                  args.append(a)
+                  if not a.startswith("-"):
+                      pos.append(a)
+          r = subprocess.run([real] + args)
+          if r.returncode != 0:
+              sys.exit(r.returncode)
+          if globs and pos:
+              out_path = pos[-1]
+              data = bytearray(open(out_path, "rb").read())
+              if struct.unpack_from("<I", data, 0)[0] == 0xfeedfacf:
+                  ncmds = struct.unpack_from("<I", data, 16)[0]
+                  off = 32
+                  for _ in range(ncmds):
+                      cmd, cmdsize = struct.unpack_from("<II", data, off)
+                      if cmd == 0x2:
+                          _, _, symoff, nsyms, stroff, _ = struct.unpack_from("<6I", data, off)
+                          for i in range(nsyms):
+                              e = symoff + i * 16
+                              n_strx = struct.unpack_from("<I", data, e)[0]
+                              end = data.index(b"\x00", stroff + n_strx)
+                              s = data[stroff + n_strx:end].decode("utf-8", "ignore")
+                              if s in globs or (s.startswith("_") and s[1:] in globs):
+                                  data[e + 4] |= 0x01
+                      off += cmdsize
+                  open(out_path, "wb").write(data)
+          PYEOF
+          chmod +x "$LLVM_DIR/bin/llvm-objcopy"
           echo "$LLVM_DIR/bin" >> "$GITHUB_PATH"
           export PATH="$LLVM_DIR/bin:$PATH"
           llvm-objcopy --version | head -n 1
