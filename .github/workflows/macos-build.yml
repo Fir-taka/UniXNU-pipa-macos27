@@ -175,6 +175,14 @@ jobs:
           fi
           brew install --force-bottle lzfse 2>/dev/null || true
 
+          # Download prebuilt LLVM 19.1.5 x64 (for llvm-objcopy; avoids 5-hour Homebrew source build)
+          LLVM_DIR="$RUNNER_TEMP/llvm-19"
+          mkdir -p "$LLVM_DIR"
+          curl -fsSL "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.5/LLVM-19.1.5-macOS-X64.tar.xz" | tar -xJ --strip-components=1 -C "$LLVM_DIR"
+          echo "$LLVM_DIR/bin" >> "$GITHUB_PATH"
+          export PATH="$LLVM_DIR/bin:$PATH"
+          llvm-objcopy --version | head -n 1
+
           sw_vers
           uname -m
           xcodebuild -version
@@ -251,6 +259,27 @@ jobs:
           fi
           echo "work_dir=$WORK_DIR" >> "$GITHUB_OUTPUT"
           echo "WORK_DIR=$WORK_DIR"
+
+      - name: Patch unknown clang warning flag for Xcode compatibility
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          count = 0
+          for root in (Path("unixnu-deps/UniXNU"), Path("device"), Path("out")):
+              if not root.exists():
+                  continue
+              for p in root.rglob("*"):
+                  if p.suffix in (".py", ".sh", ".mk", ".config", ".toml") and p.is_file():
+                      try:
+                          t = p.read_text(encoding="utf-8")
+                      except Exception:
+                          continue
+                      if "-Wno-unnecessary-virtual-specifier" in t:
+                          p.write_text(t.replace("-Wno-unnecessary-virtual-specifier", "-Wno-unknown-warning-option"), encoding="utf-8")
+                          print("Patched:", p)
+                          count += 1
+          print(f"Total patched files: {count}")
+          PY
 
       - name: Pre-check XNU 12377 SW-PAC patch series context (arm64e diagnostics)
         if: matrix.arm64e == true
