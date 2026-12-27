@@ -168,28 +168,19 @@ jobs:
           echo "DEVELOPER_DIR=$DEV_DIR" >> "$GITHUB_ENV"
           export DEVELOPER_DIR="$DEV_DIR"
 
-          brew install --force-bottle mtools dtc || brew install mtools dtc
-          brew install --force-bottle llvm lld 2>/dev/null || \
-            brew install --force-bottle llvm@20 lld@20 2>/dev/null || \
-            brew install --force-bottle llvm@19 lld@19 2>/dev/null || true
+          brew install mtools dtc
           if ! command -v unifdef >/dev/null 2>&1; then
-            brew install --force-bottle unifdef || brew install unifdef
+            brew install unifdef
             echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
           fi
-          if ! command -v lzfse >/dev/null 2>&1; then
-            brew install --force-bottle lzfse 2>/dev/null || true
-          fi
+          brew install --force-bottle lzfse 2>/dev/null || true
 
           sw_vers
           uname -m
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           xcrun --sdk macosx --show-sdk-version || true
-          if [ -x "$(brew --prefix llvm 2>/dev/null)/bin/clang" ]; then
-            "$(brew --prefix llvm)/bin/clang" --version | head -n 1
-          else
-            xcrun clang --version | head -n 1
-          fi
+          xcrun clang --version | head -n 1
           python3 --version
           df -h "$GITHUB_WORKSPACE"
 
