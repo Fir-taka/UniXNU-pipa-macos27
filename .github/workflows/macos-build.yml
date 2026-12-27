@@ -260,7 +260,7 @@ jobs:
           echo "work_dir=$WORK_DIR" >> "$GITHUB_OUTPUT"
           echo "WORK_DIR=$WORK_DIR"
 
-              - name: Patch unknown clang warning flag for Xcode compatibility
+      - name: Patch unknown clang warning flag for Xcode compatibility
         run: |
           python3 - <<'PY'
           from pathlib import Path
