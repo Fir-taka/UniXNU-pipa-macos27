@@ -55,6 +55,7 @@ env:
   HOMEBREW_NO_AUTO_UPDATE: 1
   HOMEBREW_NO_INSTALL_CLEANUP: 1
   HOMEBREW_NO_ENV_HINTS: 1
+  HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
 
 defaults:
   run:
@@ -112,7 +113,7 @@ jobs:
   build:
     name: Build ${{ matrix.id }} (${{ matrix.defconfig }})
     needs: prepare-matrix
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 360
     strategy:
       fail-fast: false
@@ -167,13 +168,16 @@ jobs:
           echo "DEVELOPER_DIR=$DEV_DIR" >> "$GITHUB_ENV"
           export DEVELOPER_DIR="$DEV_DIR"
 
-          brew install llvm lld mtools dtc
+          brew install --force-bottle mtools dtc || brew install mtools dtc
+          brew install --force-bottle llvm lld 2>/dev/null || \
+            brew install --force-bottle llvm@20 lld@20 2>/dev/null || \
+            brew install --force-bottle llvm@19 lld@19 2>/dev/null || true
           if ! command -v unifdef >/dev/null 2>&1; then
-            brew install unifdef
+            brew install --force-bottle unifdef || brew install unifdef
             echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
           fi
           if ! command -v lzfse >/dev/null 2>&1; then
-            brew install lzfse || true
+            brew install --force-bottle lzfse 2>/dev/null || true
           fi
 
           sw_vers
@@ -181,7 +185,11 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           xcrun --sdk macosx --show-sdk-version || true
-          "$(brew --prefix llvm)/bin/clang" --version | head -n 1
+          if [ -x "$(brew --prefix llvm 2>/dev/null)/bin/clang" ]; then
+            "$(brew --prefix llvm)/bin/clang" --version | head -n 1
+          else
+            xcrun clang --version | head -n 1
+          fi
           python3 --version
           df -h "$GITHUB_WORKSPACE"
 
