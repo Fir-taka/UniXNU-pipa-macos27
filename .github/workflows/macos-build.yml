@@ -260,7 +260,7 @@ jobs:
           echo "work_dir=$WORK_DIR" >> "$GITHUB_OUTPUT"
           echo "WORK_DIR=$WORK_DIR"
 
-      - name: Patch unknown clang warning flag for Xcode compatibility
+              - name: Patch unknown clang warning flag for Xcode compatibility
         run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -269,13 +269,16 @@ jobs:
               if not root.exists():
                   continue
               for p in root.rglob("*"):
-                  if p.suffix in (".py", ".sh", ".mk", ".config", ".toml") and p.is_file():
+                  if p.suffix in (".py", ".sh", ".mk", ".config", ".toml", ".cpp") and p.is_file():
                       try:
                           t = p.read_text(encoding="utf-8")
                       except Exception:
                           continue
-                      if "-Wno-unnecessary-virtual-specifier" in t:
-                          p.write_text(t.replace("-Wno-unnecessary-virtual-specifier", "-Wno-unknown-warning-option"), encoding="utf-8")
+                      nt = t.replace("-Wno-unnecessary-virtual-specifier", "-Wno-unknown-warning-option")
+                      if p.name == "PipaBacklight.cpp":
+                          nt = nt.replace("OSPtr<OSNumber>", "OSNumber *")
+                      if nt != t:
+                          p.write_text(nt, encoding="utf-8")
                           print("Patched:", p)
                           count += 1
           print(f"Total patched files: {count}")
