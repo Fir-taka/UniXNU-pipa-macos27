@@ -175,7 +175,6 @@ jobs:
           fi
           brew install --force-bottle lzfse 2>/dev/null || true
 
-          # Download prebuilt LLVM 19.1.5 x64 + Mach-O --globalize-symbol wrapper
           LLVM_DIR="$RUNNER_TEMP/llvm-19"
           mkdir -p "$LLVM_DIR"
           curl -fsSL "https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.5/LLVM-19.1.5-macOS-X64.tar.xz" | tar -xJ --strip-components=1 -C "$LLVM_DIR"
@@ -297,10 +296,13 @@ jobs:
           echo "work_dir=$WORK_DIR" >> "$GITHUB_OUTPUT"
           echo "WORK_DIR=$WORK_DIR"
 
-      - name: Patch unknown clang warning flag for Xcode compatibility
+      - name: Patch unknown clang warning flag & iPadOS 17 link compatibility
         run: |
           python3 - <<'PY'
+          import os
           from pathlib import Path
+
+          is_ipados17 = os.environ.get("TARGET_ID") == "ipados-17.7.11"
           count = 0
           for root in (Path("unixnu-deps/UniXNU"), Path("device"), Path("out")):
               if not root.exists():
@@ -314,6 +316,57 @@ jobs:
                       nt = t.replace("-Wno-unnecessary-virtual-specifier", "-Wno-unknown-warning-option")
                       if p.name == "PipaBacklight.cpp":
                           nt = nt.replace("OSPtr<OSNumber>", "OSNumber *")
+                      if is_ipados17 and p.name == "build-gop-legacy-display.py":
+                          skip_block = (
+                              "    _macos27_only = {'PipaWifiPcie','PipaAirport','PipaBluetooth','PipaAdsp',"
+                              "'PipaSensorsSleep','PipaSwPacPatcher','PipaThermal','PipaDisplay','PipaHakiosMetalBridge'}\n"
+                              "    _is_m27_fp = 'XNU_TARGET_OS_OSX' in ' '.join(r['arguments'])\n"
+                          )
+                          old1 = "    for name in ('PipaWifiPcie','PipaAirport','PipaBacklight','PipaBluetooth','PipaAudio','PipaAdsp','PipaApr','PipaSound','PipaWcd9380',"
+                          new1 = skip_block + "    for name in ('PipaWifiPcie','PipaAirport','PipaBacklight','PipaBluetooth','PipaAudio','PipaAdsp','PipaApr','PipaSound','PipaWcd9380',"
+                          if old1 in nt and "_macos27_only" not in nt:
+                              nt = nt.replace(old1, new1, 1)
+                              nt = nt.replace(
+                                  "        src=ROOT/'kits/pipa'/f'{name}.cpp'\n        o=fp_dir/f'{name}.o';_cxx(src,o);objs.append(o)",
+                                  "        if not _is_m27_fp and name in _macos27_only:\n            continue\n        src=ROOT/'kits/pipa'/f'{name}.cpp'\n        o=fp_dir/f'{name}.o';_cxx(src,o);objs.append(o)",
+                                  1,
+                              )
+                              nt = nt.replace(
+                                  "        src=ROOT/'kits/pipa'/f'{name}.cpp'\n        o=fp_dir/f'{name}.o';lo=fp_dir/f'{name}.late.o'",
+                                  "        if not _is_m27_fp and name in _macos27_only:\n            continue\n        src=ROOT/'kits/pipa'/f'{name}.cpp'\n        o=fp_dir/f'{name}.o';lo=fp_dir/f'{name}.late.o'",
+                                  1,
+                              )
+                              compat_snip = (
+                                  "    if not _is_m27_fp:\n"
+                                  "        _c_src = fp_dir/'ipados17_compat.c'\n"
+                                  "        _c_obj = fp_dir/'ipados17_compat.o'\n"
+                                  "        _c_src.write_text(\n"
+                                  "            '#include <stdint.h>\\n'\n"
+                                  "            'extern int native_ufs_store_read(uint64_t rel, uint32_t blocks, void *dst);\\n'\n"
+                                  "            'struct NativeUfsStoreRun { uint64_t rel; uint32_t blocks; void *dst; };\\n'\n"
+                                  "            'int native_ufs_store_readv(const struct NativeUfsStoreRun *runs, uint32_t count) {\\n'\n"
+                                  "            '  if (!runs || !count) return 0;\\n'\n"
+                                  "            '  for (uint32_t i = 0; i < count; i++) {\\n'\n"
+                                  "            '    if (!runs[i].dst || !runs[i].blocks) return 0;\\n'\n"
+                                  "            '    if (!native_ufs_store_read(runs[i].rel, runs[i].blocks, runs[i].dst)) return 0;\\n'\n"
+                                  "            '  }\\n'\n"
+                                  "            '  return 1;\\n'\n"
+                                  "            '}\\n'\n"
+                                  "            'int pipa_gpu_spare_acquire(void) { return 0; }\\n'\n"
+                                  "            'void pipa_gpu_spare_release(void) {}\\n'\n"
+                                  "            'int sheng_sched_has_active_gpu_render(void) { return 0; }\\n'\n"
+                                  "        )\n"
+                                  "        _c_cmd = [str(_c_src) if x==placeholder else str(_c_obj) if x=='__PIPA_OBJ__' else x for x in cmd if x not in ('-std=gnu++2b','-fno-c++-static-destructors','-xc++')]\n"
+                                  "        _c_cmd = ['-xc' if x==str(_c_src) else x for x in _c_cmd]\n"
+                                  "        _c_cmd = [x for x in _c_cmd if x != '--driver-mode=g++']\n"
+                                  "        _idx = _c_cmd.index('-xc'); _c_cmd.insert(_idx+1, str(_c_src))\n"
+                                  "        run(_c_cmd, cwd=r['directory'])\n"
+                                  "        objs.append(_c_obj)\n"
+                              )
+                              anchor = "    run([ar,'rcs',lib,*objs])"
+                              if anchor in nt:
+                                  nt = nt.replace(anchor, compat_snip + anchor, 1)
+                              print("Patched ipados17 skip+compat in:", p)
                       if nt != t:
                           p.write_text(nt, encoding="utf-8")
                           print("Patched:", p)
